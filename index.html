@@ -1,0 +1,280 @@
+<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lead the Line!</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#ff97bf;color:#191327;font:900 16px Arial,sans-serif;touch-action:none;user-select:none}canvas{position:absolute;inset:0;z-index:-1}header,footer{position:absolute;left:3%;right:3%;display:flex;align-items:center;gap:9px;top:3%}footer{top:auto;bottom:3%;justify-content:center}
+button,.pill,aside{font:900 14px Arial;color:inherit;background:#fffafa;border:3px solid;border-radius:40px;padding:11px 18px;box-shadow:0 4px #191327}button{cursor:pointer}button:hover,.on,#go{background:#d6ff39}button:active{transform:translateY(3px)}.pill{display:flex;align-items:center;gap:10px;font-size:12px}.pill b{font-size:21px}#pause{margin-left:auto}section{position:absolute;text-align:center;top:12%;width:100%;pointer-events:none}
+h1{font:1000 italic clamp(44px,8.3vw,14vh)/.86 Arial;letter-spacing:-.085em;transform:rotate(-4deg) scaleY(1.14);margin:0;color:white;-webkit-text-stroke:.075em #191327;paint-order:stroke fill;text-shadow:0 .09em #191327}
+#action{position:absolute;bottom:14%;width:100%;text-align:center}#go{font-size:22px;padding:14px 38px;border-width:4px;box-shadow:0 6px}aside{position:absolute;top:13%;right:3%;width:min(340px,94%);border-radius:20px;line-height:1.6;z-index:3;padding:22px}#keys{position:absolute;bottom:3%;left:3%;font-size:13px;background:#fff9;padding:10px;border-radius:20px}#pad{display:none}
+@media(max-width:930px),(pointer:coarse){#keys{display:none}button,.pill{padding:9px 12px;font-size:12px}.pill{gap:5px}header{gap:4px}.pill b{font-size:16px}#pad.play{display:flex;position:absolute;bottom:12%;width:94%;left:3%;justify-content:space-between}#pad button{font-size:26px;width:72px}h1{font-size:11vw}section{top:17%}}
+#watch{margin-left:12px}dialog{padding:0;border:3px solid #191327;background:#191327;border-radius:18px;margin:auto}dialog::backdrop{background:#191327ce}video{display:block;width:min(86vw,46vh)}#dismiss{position:absolute;right:8px;top:8px;padding:6px 10px}
+@media(max-width:420px){footer{gap:4px}footer button{padding:9px 10px}#go{font-size:17px;padding:12px 21px}#watch{margin-left:6px}}
+@media(max-height:530px){#action{bottom:21%}#go{padding:8px 22px;font-size:16px}}
+</style>
+<header><div class="pill">🪩 SCORE <b id="points">0</b></div><div class="pill">BEST <b id="record">0</b></div><button id="pause" aria-label="Pause">Ⅱ</button><button id="help">?</button></header>
+<section id="titlebox"><h1 id="heading">LEAD THE LINE!</h1></section>
+<div id="action"><button id="go">PLAY ▶</button><button id="watch">TRAILER ↗</button></div>
+<dialog id="cinema"><video id="film" controls playsinline preload="none" src="./media/trailer.mp4"></video><button id="dismiss" aria-label="Close trailer">✕</button></dialog>
+<div id="keys">← → &nbsp; Steer &nbsp; · &nbsp; C &nbsp; Camera &nbsp; · &nbsp; P &nbsp; Pause</div>
+<footer id="views"><button>Behind</button><button>Top</button><button class="on">Wide</button><button>Track</button></footer>
+<div id="pad"><button id="left">↶</button><button id="right">↷</button></div>
+<aside hidden id="rules">Grab gold orbs to add dancers. Orange walls take you to the opposite side. Dodge blue blocks and your own line!<p>Turn left or right from the leader’s perspective with ← → or A / D. On touchscreens use the turn buttons. Press C to cycle cameras. Track moves alongside the line. The yellow arrow shows your heading.</p><button id="closeHelp">Got it</button><p>Characters by Microsoft Rocketbox via <a href="https://github.com/ch-bas/rocketbox-threejs" target="_blank">rocketbox-threejs</a> · <a href="./rocket/LICENSE-ROCKETBOX.md">MIT licence</a></p></aside>
+<script type="importmap">{"imports":{"three":"./three.module.js","three/addons/":"./addons/"}}</script><script type="module">
+import * as THREE from 'three'
+import {loadAvatar,loadClipSet,AvatarAnimator} from './rocket/index.js'
+// Project the skinned, textured triangles for devices without a WebGL context.
+const maps=new WeakMap()
+function pixels(map){
+if(!maps.has(map)){
+let c=document.createElement('canvas'),im=map.image;c.width=im.width;c.height=im.height
+let cx=c.getContext('2d');cx.drawImage(im,0,0);maps.set(map,cx.getImageData(0,0,c.width,c.height))
+}
+return maps.get(map)
+}
+function paintPeople(meshes,vp,w,h,ctx){
+if(!meshes.length)return
+let factor=Math.min(1,1280/(2*w)),W=Math.ceil(w*2*factor),H=Math.ceil(h*2*factor)
+let cv=paintPeople.canvas??=document.createElement('canvas')
+if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+let cx=cv.getContext('2d'),frame=cx.createImageData(W,H),rgba=frame.data,depth=new Float32Array(W*H).fill(2),pt=new T.Vector3()
+for(let o of meshes){
+let mat=o.material,map=mat.map;if(!map)continue
+let img=pixels(map),tex=img.data,g=o.geometry,uv=g.attributes.uv,I=g.index.array,proj=new T.Matrix4().multiplyMatrices(vp,o.matrixWorld)
+let v=o.cache??=new Float32Array(uv.count*5)
+for(let j=0;j<uv.count;j++){
+o.getVertexPosition(j,pt).applyMatrix4(proj)
+let n=j*5;v[n]=(1+pt.x)*W*.5;v[n+1]=(1-pt.y)*H*.5;v[n+2]=pt.z;v[n+3]=uv.getX(j);v[n+4]=uv.getY(j)
+}
+for(let j=0;j<I.length;j+=3){
+let a=I[j]*5,b=I[j+1]*5,c=I[j+2]*5,x=v[a],y=v[a+1],u=v[b]-x,r=v[b+1]-y,l=v[c]-x,s=v[c+1]-y,D=u*s-l*r
+if(Math.abs(D)<.00001||v[a+2]>1)continue
+let x1=Math.min(W-1,Math.floor(x+Math.max(0,u,l))),y1=Math.min(H-1,Math.floor(y+Math.max(0,r,s))),x0=Math.max(0,Math.ceil(x+Math.min(0,u,l)))
+for(let Y=Math.max(0,Math.ceil(y+Math.min(0,r,s)));Y<=y1;Y++)for(let X=x0;X<=x1;X++){
+let B=((X-x)*s-(Y-y)*l)/D,C=((Y-y)*u-(X-x)*r)/D,A=1-B-C
+if(A<0||B<0||C<0)continue
+let Z=A*v[a+2]+B*v[b+2]+C*v[c+2],k=Y*W+X;if(Z>=depth[k])continue
+let U=A*v[a+3]+B*v[b+3]+C*v[c+3],V=A*v[a+4]+B*v[b+4]+C*v[c+4]
+let t=4*(Math.floor((U-Math.floor(U))*img.width)+Math.floor((V-Math.floor(V))*img.height)*img.width)
+if(tex[t+3]<80)continue
+depth[k]=Z;rgba[k*4]=tex[t];rgba[k*4+1]=tex[t+1];rgba[k*4+2]=tex[t+2];rgba[k*4+3]=255
+}
+}
+}
+cx.putImageData(frame,0,0);ctx.drawImage(cv,0,0,w*2,h*2)
+}
+
+function makeRenderer(){
+try{return new T.WebGLRenderer({antialias:true})}catch{}
+let el=document.createElement('canvas'),ctx=el.getContext('2d'),pts=Array.from({length:8},(_,i)=>new T.Vector3(i&1?.5:-.5,i&2?.5:-.5,i&4?.5:-.5))
+return {domElement:el,setPixelRatio(){},setSize(w,h){el.width=w;el.height=h},render(s,c){
+s.updateMatrixWorld();c.updateMatrixWorld()
+let w=el.width/2,h=el.height/2,vp=new T.Matrix4().multiplyMatrices(c.projectionMatrix,c.matrixWorldInverse),rows=[]
+ctx.clearRect(0,0,w*2,h*2)
+let meshes=[];s.traverseVisible(o=>{if(!o.isMesh)return;if(o.isSkinnedMesh){meshes.push(o);return}
+let m=new T.Matrix4().multiplyMatrices(vp,o.matrixWorld),p=new T.Vector3().applyMatrix4(m)
+if(p.z>1||Math.abs(p.x)>1.6||Math.abs(p.y)>1.6)return
+let col='#'+o.material.color.getHexString(),z=p.z
+if(o.geometry===organic){
+let e=m.elements,X=0,Y=0,Z=0
+for(let j of [0,4,8]){
+let u=w*(e[j]-p.x*e[j+3])/(2*e[15]),v=-h*(e[j+1]-p.y*e[j+3])/(2*e[15])
+X+=u*u;Y+=v*v;Z+=u*v}
+let D=Math.hypot(X-Y,2*Z),rx=Math.sqrt((X+Y+D)/2),ry=Math.sqrt(Math.max(0,(X+Y-D)/2)),angle=.5*Math.atan2(2*Z,X-Y),x=w*(1+p.x),y=h*(1-p.y)
+rows.push([z,()=>{ctx.beginPath();ctx.ellipse(x,y,rx,ry,angle,0,7);ctx.fillStyle=col;ctx.fill()
+if(rx>2){let g=ctx.createLinearGradient(x-ry*.4,y-ry,x+ry*.4,y+ry);g.addColorStop(0,'#ffffff20');g.addColorStop(.44,'#00000000');g.addColorStop(1,'#24092552');ctx.fillStyle=g;ctx.fill()}}]);return}
+if(o.geometry===ball||o.geometry===disc||o.geometry.type==='TorusGeometry'){
+let radius=h*c.projectionMatrix.elements[5]*o.getWorldScale(new T.Vector3()).x*.5/m.elements[15]
+rows.push([o.geometry===disc?1.1:z,()=>{ctx.beginPath();ctx.ellipse((1+p.x)*w,(1-p.y)*h,radius,o.geometry===ball?radius:radius*.56,0,0,7);ctx.fillStyle=ctx.strokeStyle=col;o.geometry.type==='TorusGeometry'?ctx.stroke():ctx.fill()}]);return}
+let a=pts.map(v=>{let b=v.clone().applyMatrix4(m);return [(1+b.x)*w,(1-b.y)*h,b.z]})
+let floor=o.position.y===-.09
+;[[0,1,3,2],[5,4,6,7],[4,0,2,6],[1,5,7,3],[2,3,7,6],[4,5,1,0]].forEach((ids,i)=>{
+if(floor&&i!==4)return
+let [b,d,e,f]=ids.map(j=>a[j])
+if((d[0]-b[0])*(e[1]-b[1])<(d[1]-b[1])*(e[0]-b[0]))return
+rows.push([floor?2:(b[2]+d[2]+e[2]+f[2])/4,()=>{ctx.beginPath();ctx.moveTo(...b);ctx.lineTo(...d);ctx.lineTo(...e);ctx.lineTo(...f);ctx.closePath();ctx.fillStyle=col;ctx.fill();if(i!==4){ctx.fillStyle=i<2?'#28002220':'#28002240';ctx.fill()}}])
+})})
+rows.sort((a,b)=>b[0]-a[0]);for(let [,fn] of rows)fn();paintPeople(meshes,vp,w,h,ctx)
+}}
+}
+const T=THREE,scene=new T.Scene,cam=new T.PerspectiveCamera(48,1,.05,150),renderer=makeRenderer(),V=T.Vector3
+document.body.append(renderer.domElement);scene.background=new T.Color(0xffa4c8)
+function resize(){renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}onresize=resize;resize()
+scene.add(new T.HemisphereLight(0xfffaff,0xffb7ce,1.95));let sun=new T.DirectionalLight(0xfff9df,2.1);sun.position.set(-6,10,5);scene.add(sun)
+let cube=new T.BoxGeometry,ball=new T.SphereGeometry(.5,20,14),disc=new T.CylinderGeometry(.5,.5,1,28),mats={}
+function box(parent,c,x,y,z,w,h,d,g=cube){let a=new T.Mesh(g,mats[c]??=new T.MeshStandardMaterial({color:c}));a.position.set(x,y,z);a.scale.set(w,h,d);parent.add(a);return a}
+let black=0x21152e,white=0xfffafa,lime=0xd5ff19
+function group(p=scene){let a=new T.Group;p.add(a);return a}
+for(let x=-9;x<=9;x++)for(let z=-9;z<=9;z++)box(scene,(x+z)%2?0xf583ad:0xff99bc,x,-.09,z,.994,.18,.994)
+for(let j=0;j<4;j++){let a=group();a.rotation.y=j*Math.PI/2;box(a,0xff5800,0,.24,-9.62,19.5,.5,.25);for(let i=-9;i<=9;i++)box(a,0xffc152,i,.5,-9.62,.42,.02,.26).rotation.y=.38}
+let blocks=[[-6,-5],[-5,-5],[-4,-5],[3,-4],[3,-5],[6,1],[7,1],[-4,2],[-4,3],[2,6],[3,6],[-7,7],[7,-8]]
+for(let [x,z] of blocks){box(scene,0xbc487f,x+.09,.01,z-.08,1.14,.02,1.14);box(scene,0x1544ff,x,.55,z,1,1.1,1);box(scene,0x427cff,x,1.11,z,.89,.03,.89)}
+let orbs=[],people=[],path,dir,q,score,state='ready',view=2,t=0,last=0,best=0
+try{best=+localStorage.leadBest||0}catch{}record.textContent=best
+const organic=new T.SphereGeometry(.5,14,10)
+function oval(p,c,x,y,z,w,h,d){return box(p,c,x,y,z,w,h,d,organic)}
+function joint(p,x,y,z){let a=group(p);a.position.set(x,y,z);return a}
+const cast=[],clips={},ids=['Male_Adult_03','Female_Adult_04','Male_Adult_01','Female_Adult_02','Male_Adult_07','Female_Adult_06','Male_Adult_05','Female_Adult_01']
+async function recruit(id,i){
+let sex=id.startsWith('M')?'male':'female'
+let [model,set]=await Promise.all([loadAvatar('./rocket/'+id+'.low.glb'),clips[sex]??=loadClipSet('./rocket/rocketbox-anims-'+sex+'.glb')])
+model.scene.traverse(o=>{if(o.isMesh){o.geometry.morphAttributes={};o.morphTargetInfluences=undefined;o.frustumCulled=false}})
+cast[i]={model,clip:set.get('walk')}
+}
+ids.forEach((id,i)=>recruit(id,i).catch(e=>console.error('Rocketbox',id,e)))
+function aim(b,end,d){
+let q=b.parent.getWorldQuaternion(new T.Quaternion).invert()
+d.applyQuaternion(q).normalize()
+b.quaternion.premultiply(new T.Quaternion().setFromUnitVectors(end.position.clone().normalize().applyQuaternion(b.quaternion),d))
+}
+function perform(p,i,dt,phase){
+let source=cast[i%ids.length]
+if(!source)return
+if(!p.live){
+let avatar=source.model.clone(),obj=avatar.scene
+p.a.visible=false;p.root.add(obj);obj.rotation.y=Math.PI;obj.scale.setScalar(1.07)
+let mixer=new AvatarAnimator(avatar,{inPlace:true}),action=mixer.play(source.clip)
+action.time=(i*.163)%source.clip.duration
+let arms=['L','R'].map(s=>['UpperArm','Forearm','Hand'].map(n=>obj.getObjectByName('Bip01_'+s+'_'+n)))
+p.live={avatar,obj,mixer,action,arms}
+}
+let {obj,mixer,action,arms}=p.live
+action.timeScale=state==='play'?Math.min(2.7,1.55+score*.04):1.05
+mixer.update(dt)
+obj.position.x=.046*Math.sin(phase)
+obj.position.y=.045*Math.abs(Math.cos(phase))
+obj.rotation.z=.055*Math.sin(phase)
+obj.rotation.y=Math.PI+.09*Math.sin(phase)
+let front=new V(0,0,-1).applyQuaternion(p.root.quaternion),side=new V(1,0,0).applyQuaternion(p.root.quaternion)
+arms.forEach(([arm,elbow,hand],k)=>{
+let sign=k?1:-1,b=Math.cos(phase+sign)
+aim(arm,elbow,front.clone().addScaledVector(side,sign*(i?.22:.66)).setY(i?-.27+.11*b:.45+.46*b))
+aim(elbow,hand,front.clone().addScaledVector(side,-sign*.17).setY(i?.39+.14*b:1.8+.51*b))
+})
+}
+
+function dancer(i){
+let root=group(),a=group(root),skin=[0xb66340,0xffbd91,0x75402e,0xe39964,0x995030,0xf3ad89][i%6],shirt=[lime,0xff2759,0x00d8e0,0xff9800,0x883bee,white][i%6],hair=[0x231925,0x922c19,0x201623,0xf4b649,0x311924,0x563124][i%6],pants=[0x202136,0x27438a,0x262236,0x702547][i%4]
+box(root,0xc35588,.05,.022,0,.68,.02,.4,disc)
+a.scale.setScalar([1.04,.94,1,.96,1.02,.98][i%6])
+let body=joint(a,0,.82,0),head=joint(body,0,.73,0)
+oval(body,pants,0,.015,0,.39,.29,.286)
+oval(body,shirt,0,.245,0,.402,.58,.285)
+oval(body,shirt,0,.424,0,.49,.292,.285)
+oval(body,skin,0,.575,0,.145,.23,.145)
+oval(body,white,0,.534,0,.23,.064,.217)
+oval(head,skin,0,0,0,.305,.38,.33)
+oval(head,skin,0,-.046,-.052,.258,.284,.253)
+oval(head,skin,0,-.029,-.18,.056,.079,.062)
+oval(head,0x762f30,0,-.097,-.161,.096,.036,.023)
+oval(head,white,0,-.091,-.171,.073,.013,.012)
+oval(head,hair,0,.111,.023,.341,.222,.36)
+oval(head,hair,0,.049,.103,.32,.246,.218)
+if(i%6===0){
+oval(head,lime,0,.153,0,.36,.194,.387)
+oval(head,lime,0,.129,-.15,.376,.036,.31)
+}else if(i%6===2){
+for(let k=0;k<12;k++)oval(head,hair,.164*Math.cos(k*.524),.129+.035*Math.cos(k*2),.15*Math.sin(k*.524),.163,.18,.167)
+oval(head,hair,0,.19,0,.39,.22,.38)
+}else if(i%2){
+oval(head,hair,0,-.054,.157,.35,.46,.203)
+oval(head,hair,-.06,.121,-.088,.254,.116,.18).rotation.z=.33
+if(i%6===1)oval(head,hair,0,.244,.081,.195,.194,.202)
+}
+let legs=[],arms=[]
+for(let s of [-1,1]){
+oval(head,skin,s*.151,-.019,0,.055,.098,.066)
+oval(head,white,s*.064,.008,-.154,.057,.042,.032)
+oval(head,black,s*.064,.008,-.169,.029,.036,.017)
+oval(head,hair,s*.066,.045,-.147,.081,.017,.025).rotation.z=s*.1
+if(i%3===0)oval(head,black,s*.077,.014,-.165,.151,.091,.049)
+if(i%2)oval(head,0xffce30,s*.161,-.078,0,.039,.055,.039)
+let thigh=joint(a,s*.108,.827,0),shin=joint(thigh,0,-.376,0),foot=joint(shin,0,-.357,0)
+legs.push({thigh,shin,foot})
+oval(thigh,pants,0,-.17,0,.193,.533,.218)
+oval(shin,pants,0,0,0,.146,.148,.151);oval(shin,pants,0,-.15,0,.151,.466,.166)
+oval(foot,white,0,-.016,-.055,.17,.15,.318)
+oval(foot,shirt,0,-.061,-.056,.178,.057,.327)
+let upper=joint(body,s*.221,.445,0),lower=joint(upper,0,-.298,0)
+arms.push({upper,lower})
+oval(upper,skin,0,-.174,0,.119,.372,.131)
+oval(upper,shirt,0,-.053,0,.172,.263,.185)
+oval(lower,skin,0,0,0,.11,.117,.11);oval(lower,skin,0,-.132,0,.108,.358,.12)
+oval(lower,white,0,-.236,0,.116,.049,.122)
+oval(lower,skin,0,-.318,0,.111,.164,.123)
+oval(lower,skin,-s*.046,-.296,-.039,.057,.088,.052)}
+if(!i){let arrow=box(root,lime,0,.06,-.62,.52,.42,.52,new T.ConeGeometry(.5,1,3));arrow.rotation.x=-Math.PI/2;box(root,lime,0,2.17,0,.19,.25,.19,new T.OctahedronGeometry(.6))}
+return {root,a,body,head,legs,arms}}
+function orb(x,z){let a=group();a.position.set(x,0,z);box(a,0xd95879,0,.02,0,.59,.02,.4,disc);let b=box(a,0xffb000,0,.6,0,.64,.64,.64,ball);b.material.emissive.setHex(0x753300);box(b,white,-.16,.26,.36,.17,.17,.17,ball);let ring=box(b,0xfffa90,0,0,0,1,1,1,new T.TorusGeometry(.67,.035,6,32));ring.rotation.x=1.15;orbs.push(a)}
+function reset(){people.forEach(p=>{scene.remove(p.root);p.live?.avatar.dispose()});people=[];orbs.forEach(o=>scene.remove(o));orbs=[];path=[[0,0],[0,1],[0,2],[-1,2],[-2,2],[-2,3],[-2,4],[-1,4]];dir=0;q=[];score=0;t=.999;points.textContent=0;orb(0,-3);orb(-3,0);orb(4,2);orb(6,-6);orb(-7,-2)}
+reset()
+let dirs=[[0,-1],[1,0],[0,1],[-1,0]],wrap=x=>x>9.5?x-19:x< -9.5?x+19:x
+function mode(s){state=s;action.hidden=titlebox.hidden=s==='play';pad.className=s;heading.textContent=s==='over'?'PARTY’S OVER!':s==='paused'?'PAUSED':'LEAD THE LINE!';go.textContent=s==='over'?'PLAY AGAIN ▶':s==='paused'?'RESUME ▶':'PLAY ▶';pause.textContent=s==='play'?'Ⅱ':'▶'}
+function start(){rules.hidden=true;if(state==='over')reset();mode('play')}
+go.onclick=start;pause.onclick=()=>state==='play'?mode('paused'):start()
+help.onclick=()=>{if(state==='play')mode('paused');rules.hidden=!rules.hidden};closeHelp.onclick=()=>rules.hidden=true
+function turn(n){if(state==='play'&&q.length<2)q.push(n)}
+left.onpointerdown=()=>turn(-1);right.onpointerdown=()=>turn(1)
+let trackAngle=null;function camera(n){trackAngle=null;view=n;[...views.children].forEach((b,i)=>b.classList.toggle('on',i===n))}
+Array.from(views.children).forEach((b,i)=>b.onclick=()=>camera(i))
+function showTrailer(){if(state==='play')mode('paused');cinema.showModal();film.play().catch(()=>{})}
+watch.onclick=showTrailer;dismiss.onclick=()=>cinema.close()
+cinema.onclose=()=>{film.pause();if(location.hash==='#trailer')history.replaceState(null,'',location.pathname)}
+if(location.hash==='#trailer')showTrailer()
+onkeydown=e=>{if(cinema.open)return;if(e.repeat)return;let k=e.key.toLowerCase();if([' ','enter'].includes(k)){e.preventDefault();pause.click()}if(k==='p'||k==='escape')pause.click();if(k==='c')camera((view+1)%4);if(['arrowleft','a'].includes(k))turn(-1);if(['arrowright','d'].includes(k))turn(1)}
+onblur=()=>{if(state==='play')mode('paused')}
+function step(){
+dir=(dir+(q.shift()||0)+4)%4
+let [x,z]=path[0].map((v,i)=>wrap(v+dirs[dir][i])),hit=([a,b])=>a===x&&b===z
+if(blocks.some(hit)||path.some(hit)){mode('over');t=0;return}
+path.unshift([x,z]);let j=orbs.findIndex(o=>o.position.x===x&&o.position.z===z)
+if(j<0)path.pop()
+else{points.textContent=++score;record.textContent=best=Math.max(score,best);try{localStorage.leadBest=best}catch{}
+scene.remove(orbs.splice(j,1)[0]);let free=[]
+for(let i=-9;i<=9;i++)for(let k=-9;k<=9;k++)if(!blocks.concat(path).some(([a,b])=>a===i&&b===k)&&!orbs.some(o=>o.position.x===i&&o.position.z===k))free.push([i,k])
+if(free.length)orb(...free[Math.floor(Math.random()*free.length)])}
+}
+function draw(ms){
+let dt=Math.min(.1,(ms-last)/1000);last=ms
+if(state==='play'){t+=dt*Math.min(6,3+score*.085);if(t>=1){t--;step()}}
+let time=ms*.001
+orbs.forEach((o,i)=>{o.children[1].position.y=.63+.12*Math.sin(time*4+i);o.children[1].rotation.y=time*2})
+path.forEach(([x,z],i)=>{
+let {root,a,body,head,arms,legs}=people[i]??=dancer(i),[u,v]=path[i+1]||[x+wrap(x-path[i-1][0]),z+wrap(z-path[i-1][1])],dx=wrap(x-u),dz=wrap(z-v),f=state==='ready'||state==='over'?1:t
+root.position.set(wrap(x-dx*(1-f)),0,wrap(z-dz*(1-f)));root.rotation.y=Math.atan2(-dx,-dz)
+if(i){
+let ahead=people[i-1].root.position
+let ax=wrap(ahead.x-root.position.x),az=wrap(ahead.z-root.position.z)
+if(ax*ax+az*az>.001)root.rotation.y=Math.atan2(-ax,-az)
+}
+let phase=time*(state==='play'?Math.min(6,3+score*.085)*Math.PI:6.6)-i*.81,beat=Math.sin(phase),sway=Math.cos(phase)
+perform(people[i],i,dt,phase);if(people[i].live)return
+a.position.set(.043*sway,.026-.045*beat*beat,0)
+body.rotation.set(-.11,.17*sway,.087*sway)
+head.rotation.set(.08+.065*Math.sin(phase*2),(state==="ready"&&!i?-.53:0)+.19*Math.sin(phase*.5+i),-.105*sway)
+legs.forEach(({thigh,shin,foot},k)=>{
+let s=k?1:-1,lift=Math.max(0,s*sway)
+thigh.rotation.x=.13+s*.37*beat+.31*lift
+shin.rotation.x=-.25-.76*lift
+foot.rotation.x=-thigh.rotation.x-shin.rotation.x-.24*lift
+let {upper,lower}=arms[k]
+upper.rotation.z=s*(.21+.13*beat)
+upper.rotation.x=i?1.33+.13*beat:1.67+s*.61*sway
+lower.rotation.x=i?.58+.09*sway:1.12+.19*beat
+})
+})
+let h=people[0].root.position,[dx,dz]=dirs[dir],r=Math.max(1,1/cam.aspect)
+cam.up.set(0,1,0)
+if(state==='ready'&&view===2){let m=Math.max(1,.83/cam.aspect);cam.position.set(4.6*m,4.6*m,1-6.1*m);cam.lookAt(-.55,1.15,1.45)}
+else if(view===3){
+let target=Math.atan2(dx,-dz)
+if(trackAngle===null)trackAngle=target
+let delta=target-trackAngle
+trackAngle+=Math.atan2(Math.sin(delta),Math.cos(delta))*(1-Math.exp(-dt*7))
+let fx=Math.sin(trackAngle),fz=-Math.cos(trackAngle),zoom=Math.min(1.75,Math.max(1,.92/cam.aspect))
+cam.position.set(h.x+(-fz*5.1+fx*1.25)*zoom,2.95*zoom,h.z+(fx*5.1+fz*1.25)*zoom)
+cam.lookAt(h.x-.48*fx,.91,h.z-.48*fz)
+}
+else if(view===0){cam.position.set(h.x-5*dx,5.8,h.z-5*dz);cam.lookAt(h.x+2*dx,0,h.z+2*dz)}
+else if(view===1){cam.position.set(0,29*r,0);cam.up.set(0,0,-1);cam.lookAt(0,0,0)}
+else{cam.position.set(0,24*r,18*r);cam.lookAt(0,0,1.6)}
+renderer.render(scene,cam);requestAnimationFrame(draw)}
+requestAnimationFrame(draw)
+</script>
